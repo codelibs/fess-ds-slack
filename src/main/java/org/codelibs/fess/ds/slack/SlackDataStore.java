@@ -510,11 +510,26 @@ public class SlackDataStore extends AbstractDataStore {
             // roles correctly -- a script could reference message.roles and still discard it, or
             // reference it only in an unrelated expression -- but a scriptMap with no mention of
             // it at all is unambiguously the silent-no-op case this converts into a loud one.
-            if (permissionSync && scriptMap.values().stream().noneMatch(value -> value != null && value.contains("message.roles"))) {
-                logger.warn("permission_sync is enabled, but no script value references message.roles: the per-channel/file roles "
-                        + "this computes will be silently discarded and every document will be indexed without them, exactly as if "
-                        + "permission_sync were disabled. Add role=message.roles to this crawl's scripts to apply them. See this "
-                        + "module's README for details.");
+            final String roleField = ComponentUtil.getFessConfig().getIndexFieldRole();
+            if (permissionSync && (!scriptMap.containsKey(roleField)
+                    || scriptMap.values().stream().noneMatch(value -> value != null && value.contains("message.roles")))) {
+                logger.warn("permission_sync is enabled, but the scripts have no '{}' entry or no script value references message.roles: "
+                        + "the per-channel/file roles this computes will be silently discarded and every document will be indexed "
+                        + "without them, exactly as if permission_sync were disabled. Add {}=message.roles to this crawl's scripts to "
+                        + "apply them. See this module's README for details.", roleField, roleField);
+            }
+            // mergeAdditionalRoles adds the DataConfig permissions to every computed role list, so a guest
+            // permission there opens private channel content to everyone.
+            if (permissionSync && defaultDataMap.get(roleField) instanceof final List<?> roleTypeList) {
+                final List<?> guestRoles = roleTypeList.stream()
+                        .filter(role -> ComponentUtil.getFessConfig().getSearchGuestRoleList().contains(role))
+                        .toList();
+                if (!guestRoles.isEmpty()) {
+                    logger.warn("permission_sync is enabled, but the Permissions of this crawl config contain the guest role(s) {}, which "
+                            + "are added to every document's roles, so every document, private channel ones included, is searchable by "
+                            + "anyone, anonymous users included. Remove {role}guest from the Permissions of the crawl config, and set "
+                            + "default_permissions if public channels still need an audience.", guestRoles);
+                }
             }
             // A public channel contributes no member roles of its own by design (D2), so with
             // neither of the two additional sources set, computeChannelRoles returns an empty
