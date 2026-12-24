@@ -133,9 +133,9 @@ every anonymous searcher. Left at that default it is merged into every document'
 private-channel documents included, so their content stays readable by anyone and
 `permission_sync` buys nothing. For a data store crawling private channels, clear that field or
 set it to a suitably restricted role. This data store warns at crawl start when the field grants
-nothing beyond guest *and* `permission_sync` is off with `include_private` on; it does not warn
-when `permission_sync` is on, where the roles are computed correctly and then widened by that
-same field.
+nothing beyond guest *and* `permission_sync` is off with `include_private` on. With
+`permission_sync` on, it warns once per crawl when the field contains a guest role, and once when
+the scripts do not apply `message.roles` to `role`.
 
 **A public channel contributes no roles of its own.** Public channels are treated as visible to
 the whole workspace and are never queried for membership, so with `permission_sync=true` their

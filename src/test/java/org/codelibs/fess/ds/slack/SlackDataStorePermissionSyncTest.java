@@ -981,4 +981,57 @@ public class SlackDataStorePermissionSyncTest extends UnitDsTestCase {
         return "{\"id\":\"" + id + "\",\"permalink\":\"" + permalink + "\",\"mimetype\":\"text/plain\",\"size\":10,"
                 + "\"name\":\"f.txt\",\"url_private_download\":\"" + server.getEndpoint() + "download/" + id + "\"}";
     }
+
+    /** message.roles referenced by another field still never reaches the role field. */
+    @Test
+    public void test_warnsWhenMessageRolesIsMappedButNotToRole() {
+        final List<String> warnings = crawlWarnings("true", Map.of("content", "message.roles"), "Radmin");
+
+        assertEquals(1L, warnings.stream().filter(m -> m.contains("Add role=message.roles")).count());
+    }
+
+    @Test
+    public void test_warnsOnceWhenDataConfigGrantsGuestDespitePermissionSync() {
+        final List<String> warnings = crawlWarnings("true", Map.of("role", "message.roles"), "Rguest");
+
+        final List<String> guestWarnings = warnings.stream().filter(m -> m.contains("searchable by anyone")).toList();
+        assertEquals("once per crawl, not once per channel", 1, guestWarnings.size());
+        assertTrue(guestWarnings.get(0), guestWarnings.get(0).contains("Remove {role}guest"));
+    }
+
+    @Test
+    public void test_noGuestWarningWhenDataConfigIsRestricted() {
+        final List<String> warnings = crawlWarnings("true", Map.of("role", "message.roles"), "Radmin");
+
+        assertEquals(List.of(), warnings.stream().filter(m -> m.contains("searchable by anyone")).toList());
+    }
+
+    @Test
+    public void test_noGuestWarningWhenPermissionSyncDisabled() {
+        final List<String> warnings = crawlWarnings("false", Map.of("role", "message.roles"), "Rguest");
+
+        assertEquals(List.of(), warnings.stream().filter(m -> m.contains("searchable by anyone")).toList());
+    }
+
+    /** Crawls two empty public channels and returns the data store's WARN messages. */
+    private List<String> crawlWarnings(final String permissionSync, final Map<String, String> scriptMap, final String dataConfigRole) {
+        server.enqueue("/api/users.list", usersListJson());
+        server.enqueue("/api/conversations.list",
+                channelsListJson(channelJson("C1", "general", false), channelJson("C2", "random", false)));
+        server.enqueue("/api/team.info", teamInfoJson());
+        server.enqueue("/api/conversations.history", historyJson());
+
+        final DataStoreParams paramMap = baseParamMap();
+        paramMap.put("permission_sync", permissionSync);
+        final Map<String, Object> defaultDataMap = new HashMap<>();
+        defaultDataMap.put(ComponentUtil.getFessConfig().getIndexFieldRole(), new ArrayList<>(List.of(dataConfigRole)));
+
+        final TestLogAppender appender = TestLogAppender.attachTo(SlackDataStore.class);
+        try {
+            dataStore.storeData(new DataConfig(), new TestIndexUpdateCallback(), paramMap, scriptMap, defaultDataMap);
+            return appender.messagesAt(org.apache.logging.log4j.Level.WARN);
+        } finally {
+            appender.detach();
+        }
+    }
 }
