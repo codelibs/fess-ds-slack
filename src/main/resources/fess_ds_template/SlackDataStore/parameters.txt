@@ -1,0 +1,5 @@
+token=
+channels=*all
+include_private=false
+permission_sync=true
+default_permissions=
