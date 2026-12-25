@@ -1,0 +1,7 @@
+title=message.user + " #" + message.channel
+digest=message.text + "\n" + message.attachments
+content=message.text
+created=message.timestamp
+timestamp=message.timestamp
+url=message.permalink
+role=message.roles
