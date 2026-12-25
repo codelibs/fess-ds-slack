@@ -111,7 +111,7 @@ role=message.roles
 
 | Key | Default | Value |
 | --- | --- | --- |
-| permission_sync | `false` | `true` or `false`. When `true`, each private channel's membership is resolved into search roles (one per member, by email) and exposed to the crawl script as `message.roles`. A channel whose membership cannot be reliably resolved is skipped entirely for that crawl (fail-closed) rather than indexed without a working access control list. |
+| permission_sync | `false` | **Deprecated**, kept for compatibility with 15.9 and 15.10: a later release will remove it, and the script's `role=message.roles` line alone will decide. In this release `permission_sync=true` is still required for `message.roles` to be set. `true` or `false`. When `true`, each private channel's membership is resolved into search roles (one per member, by email) and exposed to the crawl script as `message.roles`. A channel whose membership cannot be reliably resolved is skipped entirely for that crawl (fail-closed) rather than indexed without a working access control list. |
 | default_permissions | unset | Comma-separated list of additional permissions, in the admin UI's `{user}name` / `{group}name` / `{role}name` syntax, added to every document's roles. Read **only** when `permission_sync=true`; ignored otherwise. Like every role computed here, it reaches the document only if the script maps `role=message.roles`, and not at all for a channel that failed closed -- nothing from such a channel is indexed. |
 
 **`permission_sync` only computes roles; it does not apply them.** The computed roles are exposed
