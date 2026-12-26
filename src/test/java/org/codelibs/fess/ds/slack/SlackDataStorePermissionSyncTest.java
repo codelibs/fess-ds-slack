@@ -476,7 +476,8 @@ public class SlackDataStorePermissionSyncTest extends UnitDsTestCase {
         paramMap.put("include_private", "true");
 
         final TestIndexUpdateCallback callback = new TestIndexUpdateCallback();
-        dataStore.storeData(new DataConfig(), callback, paramMap, new HashMap<>(), new HashMap<>());
+        org.junit.jupiter.api.Assertions.assertThrows(org.codelibs.fess.exception.DataStoreException.class,
+                () -> dataStore.storeData(new DataConfig(), callback, paramMap, new HashMap<>(), new HashMap<>()));
 
         assertEquals(0, callback.size());
         assertEquals("a skipped channel must never be walked for messages", 0, server.getRequestCount("/api/conversations.history"));
@@ -569,7 +570,8 @@ public class SlackDataStorePermissionSyncTest extends UnitDsTestCase {
             }
         }, FailureUrlService.class.getCanonicalName());
 
-        dataStore.storeData(new DataConfig(), new TestIndexUpdateCallback(), paramMap, new HashMap<>(), new HashMap<>());
+        org.junit.jupiter.api.Assertions.assertThrows(org.codelibs.fess.exception.DataStoreException.class,
+                () -> dataStore.storeData(new DataConfig(), new TestIndexUpdateCallback(), paramMap, new HashMap<>(), new HashMap<>()));
 
         assertEquals("the skipped channel must be recorded via FailureUrlService", 1, recordedUrls.size());
         assertTrue("the recorded identifier must name the skipped channel", recordedUrls.get(0).contains("C1"));
@@ -1019,6 +1021,7 @@ public class SlackDataStorePermissionSyncTest extends UnitDsTestCase {
         server.enqueue("/api/conversations.list",
                 channelsListJson(channelJson("C1", "general", false), channelJson("C2", "random", false)));
         server.enqueue("/api/team.info", teamInfoJson());
+        server.enqueue("/api/conversations.history", historyJson());
         server.enqueue("/api/conversations.history", historyJson());
 
         final DataStoreParams paramMap = baseParamMap();

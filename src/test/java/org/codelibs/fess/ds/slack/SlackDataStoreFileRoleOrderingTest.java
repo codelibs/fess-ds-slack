@@ -168,14 +168,14 @@ public class SlackDataStoreFileRoleOrderingTest extends UnitDsTestCase {
             @Override
             protected List<String> computeChannelRoles(final SlackClient client, final DataStoreParams paramMap,
                     final Map<String, Object> defaultDataMap, final DataConfig dataConfig, final Channel channel,
-                    final AtomicInteger skippedChannelCount, final AtomicInteger unresolvedMemberCount) {
+                    final AtomicInteger skippedChannelCount, final AtomicInteger unresolvedMemberCount, final AtomicBoolean incomplete) {
                 // Runs on the crawl's own thread, before this channel's files are dispatched, so
                 // holding it here holds the whole private-channel walk -- and only it.
                 if (channel.isPrivate()) {
                     gateObservedTheMerge = await(publicFileMerged, GATE_SECONDS);
                 }
                 return super.computeChannelRoles(client, paramMap, defaultDataMap, dataConfig, channel, skippedChannelCount,
-                        unresolvedMemberCount);
+                        unresolvedMemberCount, incomplete);
             }
         };
     }

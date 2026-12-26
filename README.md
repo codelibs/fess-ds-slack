@@ -61,14 +61,24 @@ accepted. See the Slack data store page in the Fess documentation for the full l
 
 A Slack API call that fails outright -- the token itself can no longer authenticate, or a rate
 limit / server error survives every retry -- aborts this crawl instead of silently indexing a
-partial or empty result as a "success". A failure scoped to one channel or one page (for example
-a channel the token cannot see) is instead warned about and skipped, and the crawl continues with
-the next channel. See the `SlackDataStore` class javadoc in the source for the full mechanism.
+partial or empty result as a "success". A failure scoped to one channel, thread or page is instead
+warned about and skipped, and the crawl continues with the rest. See the `SlackDataStore` class
+javadoc in the source for the full mechanism.
 
-**An aborted crawl still leaves the scheduler job reporting success.** Fess catches a data
+**A crawl which skipped data also fails, at its end.** This covers an error on the channel listing,
+a channel's messages or files, a thread's replies or a private channel's member list, and a channel
+named in `channels` which cannot be found. Each gets a row in **Crawler > Failure URL** (the channel
+ID, `<channel ID>/files`, `<channel ID>/<thread ts>`, `<channel ID>/<channel name>`,
+`conversations.list` or the configured channel name), and Fess does not
+delete the documents of the previous crawls as stale. Documents with an expiry date still expire on
+that date. `not_in_channel` is not treated this way, because the channel listing includes public
+channels the bot has not joined, and neither is a private channel which `permission_sync` skips
+because it lists no members or none of them resolves to a role.
+
+**An aborted or incomplete crawl still leaves the scheduler job reporting success.** Fess catches a data
 store's exception per data config (`DataIndexHelper`), so the job log says the job finished
 normally whatever this data store does. Three places record what actually happened, and a crawl
-that aborted has all three:
+that aborted has all three (an incomplete one has the first two, naming `DataStoreException`):
 
 * the crawler log carries `ERROR ... Failed to process a data crawling: <config name>`, with the
   Slack error code in the exception message;
@@ -80,8 +90,8 @@ Monitor those rather than the job status: a token that expires mid-crawl produce
 a partially updated index, and the difference is only visible in the log and the failure list.
 
 This applies to the single-object lookups too -- resolving a user name, a bot name, a channel by
-name, or a message permalink. A lookup that simply finds nothing (`user_not_found` and the like)
-still falls back as it always has: the author field keeps the raw Slack ID, and with
+name, or a message permalink. Apart from a channel named in `channels`, a lookup that simply finds
+nothing (`user_not_found` and the like) still falls back as it always has: the author field keeps the raw Slack ID, and with
 `permission_sync=true` the channel fails closed. What no longer passes for "found nothing" is a
 token that stopped working partway through a crawl.
 
