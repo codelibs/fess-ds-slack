@@ -15,6 +15,8 @@
  */
 package org.codelibs.fess.ds.slack;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
 import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -23,6 +25,7 @@ import org.apache.logging.log4j.Level;
 import org.codelibs.fess.app.service.FailureUrlService;
 import org.codelibs.fess.ds.slack.api.SlackApiException;
 import org.codelibs.fess.entity.DataStoreParams;
+import org.codelibs.fess.exception.DataStoreException;
 import org.codelibs.fess.helper.CrawlerStatsHelper;
 import org.codelibs.fess.helper.SystemHelper;
 import org.codelibs.fess.opensearch.config.exentity.CrawlingConfig;
@@ -128,7 +131,8 @@ public class SlackDataStoreWorkerFailureTest extends UnitDsTestCase {
     public void test_unparseableRepliesBody_recordsTheThreadAsAFailure() {
         enqueueThreadWithUnparseableReplies();
 
-        dataStore.storeData(new DataConfig(), new TestIndexUpdateCallback(), newParamMap(), new HashMap<>(), new HashMap<>());
+        assertThrows(DataStoreException.class, () -> dataStore.storeData(new DataConfig(), new TestIndexUpdateCallback(), newParamMap(),
+                new HashMap<>(), new HashMap<>()));
 
         assertEquals("the failed reply walk is recorded exactly once", 1, failures.size());
         final FailureRecord failure = failures.get(0);
@@ -145,7 +149,8 @@ public class SlackDataStoreWorkerFailureTest extends UnitDsTestCase {
 
         final TestLogAppender appender = TestLogAppender.attachTo(SlackDataStore.class);
         try {
-            dataStore.storeData(new DataConfig(), new TestIndexUpdateCallback(), newParamMap(), new HashMap<>(), new HashMap<>());
+            assertThrows(DataStoreException.class, () -> dataStore.storeData(new DataConfig(), new TestIndexUpdateCallback(), newParamMap(),
+                    new HashMap<>(), new HashMap<>()));
             assertTrue("the failure reaches the application logger, not the default uncaught-exception handler",
                     appender.messagesAt(Level.WARN).stream().anyMatch(m -> m.contains("C1/" + PARENT_TS)));
         } finally {
@@ -154,12 +159,9 @@ public class SlackDataStoreWorkerFailureTest extends UnitDsTestCase {
     }
 
     /**
-     * Regression guard, not a red test: this passed before #40 was fixed too, because the escaped
-     * throwable was silently discarded. It pins the other half of the fix -- that widening the
-     * catch records the failure without promoting it to a fatal one. A non-Slack failure on one
-     * thread must not abort the crawl the way {@code latchFatalError} does, so the parent message
-     * that was already indexed stays indexed, the walk continues to the next message, and
-     * {@code storeData} returns normally.
+     * A non-Slack failure on one thread must not abort the crawl the way {@code latchFatalError} does: the
+     * parent message that was already indexed stays indexed and the walk continues to the next message.
+     * {@code storeData} still throws at the end, as the thread's replies were not read.
      */
     @Test
     public void test_unparseableRepliesBody_doesNotAbortTheCrawl() {
@@ -174,7 +176,8 @@ public class SlackDataStoreWorkerFailureTest extends UnitDsTestCase {
         server.enqueue("/api/conversations.replies", SlackApiMockServer.json(HTML_ERROR_PAGE));
 
         final TestIndexUpdateCallback callback = new TestIndexUpdateCallback();
-        dataStore.storeData(new DataConfig(), callback, newParamMap(), new HashMap<>(), new HashMap<>());
+        assertThrows(DataStoreException.class,
+                () -> dataStore.storeData(new DataConfig(), callback, newParamMap(), new HashMap<>(), new HashMap<>()));
 
         assertEquals("both messages are still indexed", 2, callback.getDataMaps().size());
     }

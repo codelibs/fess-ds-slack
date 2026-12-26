@@ -63,6 +63,7 @@ import org.codelibs.fess.ds.slack.api.type.Team;
 import org.codelibs.fess.ds.slack.api.type.User;
 import org.codelibs.fess.entity.DataStoreParams;
 import org.codelibs.fess.exception.DataStoreCrawlingException;
+import org.codelibs.fess.exception.DataStoreException;
 import org.codelibs.fess.helper.CrawlerStatsHelper;
 import org.codelibs.fess.helper.CrawlerStatsHelper.StatsAction;
 import org.codelibs.fess.helper.CrawlerStatsHelper.StatsKeyObject;
@@ -190,6 +191,11 @@ public class SlackDataStore extends AbstractDataStore {
      * </p>
      */
     protected static final String CRAWL_ALIVE = "crawl_alive";
+    /**
+     * {@code configMap} key of an {@link AtomicBoolean} set when data was not read and its failure
+     * URL is already recorded. Like {@link #CRAWL_ALIVE}, not a user-settable parameter.
+     */
+    protected static final String CRAWL_INCOMPLETE = "crawl_incomplete";
     /** Parameter name for thread pool size. */
     protected static final String NUMBER_OF_THREADS = "number_of_threads";
     /**
@@ -451,6 +457,10 @@ public class SlackDataStore extends AbstractDataStore {
         // via executorService) while this method's own channel walk reads it.
         final AtomicBoolean crawlAlive = new AtomicBoolean(true);
         configMap.put(CRAWL_ALIVE, crawlAlive);
+        final AtomicBoolean incomplete = new AtomicBoolean();
+        configMap.put(CRAWL_INCOMPLETE, incomplete);
+        // what the client could not read, taken from it once no worker can add to it any more
+        final Map<String, SlackDataStoreException> lostData = new HashMap<>();
         // Counts private channels skipped by the fail-closed rule in computeChannelRoles, so
         // storeData can report a single aggregate warning below instead of one warning per
         // channel -- which would bury the signal in a large workspace (design plan D3).
@@ -567,7 +577,7 @@ public class SlackDataStore extends AbstractDataStore {
                     List<String> roles = null;
                     if (permissionSync) {
                         roles = computeChannelRoles(client, paramMap, defaultDataMap, dataConfig, channel, skippedChannelCount,
-                                unresolvedMemberCount);
+                                unresolvedMemberCount, incomplete);
                         if (roles == null) {
                             // Fail-closed (design plan D3): membership could not be established
                             // for this private channel, so none of its documents are indexed at
@@ -635,6 +645,7 @@ public class SlackDataStore extends AbstractDataStore {
                             + "discarded, and a failure discovered from here on cannot be reported.", executorTimeout);
                 }
             }
+            lostData.putAll(client.getLostData());
         } catch (final InterruptedException e) {
             // Restore the interrupt flag before propagating, matching Request.sleepBeforeRetry's
             // handling of the same situation: swallowing it here would leave later code on this
@@ -670,6 +681,13 @@ public class SlackDataStore extends AbstractDataStore {
         final SlackApiException fatalException = fatalError.get();
         if (fatalException != null) {
             throw fatalException;
+        }
+
+        // Fess keeps the documents of the previous crawls only when storeData does not return normally.
+        if (!lostData.isEmpty() || incomplete.get()) {
+            final FailureUrlService failureUrlService = ComponentUtil.getComponent(FailureUrlService.class);
+            lostData.forEach((key, e) -> failureUrlService.store(dataConfig, e.getClass().getCanonicalName(), key, e));
+            throw new DataStoreException("Some data could not be read from Slack. See the failure URLs of this data config.");
         }
     }
 
@@ -964,12 +982,13 @@ public class SlackDataStore extends AbstractDataStore {
      *            not resolve (IMPORTANT-3), regardless of whether the channel itself ends up
      *            skipped -- distinct from {@code skippedChannelCount}'s third condition, which
      *            fires only when <em>every</em> member fails to resolve
+     * @param incomplete set when the members could not be listed, so that the crawl fails at its end
      * @return the merged, deduplicated list of roles to expose as {@code message.roles}, or
      *         {@code null} if this channel must not be indexed this crawl
      */
     protected List<String> computeChannelRoles(final SlackClient client, final DataStoreParams paramMap,
             final Map<String, Object> defaultDataMap, final DataConfig dataConfig, final Channel channel,
-            final AtomicInteger skippedChannelCount, final AtomicInteger unresolvedMemberCount) {
+            final AtomicInteger skippedChannelCount, final AtomicInteger unresolvedMemberCount, final AtomicBoolean incomplete) {
         final List<String> roles = new ArrayList<>();
         if (channel.isPrivate()) {
             final List<String> memberIds = new ArrayList<>();
@@ -980,6 +999,7 @@ public class SlackDataStore extends AbstractDataStore {
                         + "); permission_sync fails closed on a members lookup failure.";
                 logger.warn("{} This channel will not be indexed this crawl.", reason);
                 recordSkippedChannel(dataConfig, channel, reason);
+                incomplete.set(true);
                 return null;
             }
             if (memberIds.isEmpty()) {
@@ -1332,6 +1352,7 @@ public class SlackDataStore extends AbstractDataStore {
                     latchFatalError(executorService, fatalError, (AtomicBoolean) configMap.get(CRAWL_ALIVE), e);
                 } catch (final Throwable t) {
                     recordMessageTaskFailure(dataConfig, channel, message, t);
+                    ((AtomicBoolean) configMap.get(CRAWL_INCOMPLETE)).set(true);
                 }
             });
             if (readInterval > 0) {

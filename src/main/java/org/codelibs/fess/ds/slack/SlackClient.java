@@ -19,7 +19,9 @@ import java.io.Closeable;
 import java.net.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -204,6 +206,18 @@ public class SlackClient implements Closeable {
      * logs it at debug, not warn, so it does not spam every crawl.
      */
     protected static final String THREAD_NOT_FOUND_ERROR_CODE = "thread_not_found";
+
+    /**
+     * Returned for a public channel the bot is not a member of. {@code conversations.list} lists
+     * those channels too, so this is a normal part of a crawl and not lost data.
+     */
+    protected static final String NOT_IN_CHANNEL_ERROR_CODE = "not_in_channel";
+
+    /**
+     * The errors which left part of the data unread, by the channel, thread or listing that was
+     * lost. Concurrent because replies are read by worker threads.
+     */
+    private final Map<String, SlackDataStoreException> lostData = new ConcurrentHashMap<>();
 
     /** Whether to include private channels in operations. */
     protected final Boolean includePrivate;
@@ -778,6 +792,31 @@ public class SlackClient implements Closeable {
     }
 
     /**
+     * Returns the errors which left part of the data unread, by what was lost. A crawl for which
+     * this is not empty is incomplete.
+     *
+     * @return the errors by the channel, thread or listing that was lost
+     */
+    public Map<String, SlackDataStoreException> getLostData() {
+        return lostData;
+    }
+
+    /**
+     * Remembers a failed response, already classified by {@link #handleApiError}, of a call whose
+     * data is not read by any other means.
+     *
+     * @param key the channel, thread or listing that was lost
+     * @param method the Slack Web API method name
+     * @param response the failed response
+     */
+    protected void recordLostData(final String key, final String method, final Response response) {
+        final String errorCode = response.getError();
+        if (!NOT_IN_CHANNEL_ERROR_CODE.equals(errorCode) && !THREAD_NOT_FOUND_ERROR_CODE.equals(errorCode)) {
+            lostData.put(key, new SlackDataStoreException("Slack API \"" + method + "\" returned an error: \"" + errorCode + "\"."));
+        }
+    }
+
+    /**
      * Retrieves information about the current team.
      *
      * <p>
@@ -955,9 +994,11 @@ public class SlackClient implements Closeable {
                         consumer.accept(channel);
                     } else {
                         logger.warn("Channel not found: {}", name);
+                        lostData.put(name, new SlackDataStoreException("Channel not found: " + name));
                     }
                 } catch (final ExecutionException | UncheckedExecutionException | InvalidCacheLoadException e) {
                     logger.warn("Failed to get a channel: {}", name, e);
+                    lostData.put(name, new SlackDataStoreException("Failed to get a channel: " + name, e));
                 }
             }
         }
@@ -986,6 +1027,7 @@ public class SlackClient implements Closeable {
             final FilesListResponse response = filesList().channel(channelId).types(getFileTypes()).count(count).page(page).execute();
             if (!response.ok()) {
                 handleApiError("files.list", response);
+                recordLostData(channelId + "/files", "files.list", response);
                 return;
             }
             response.getFiles().forEach(consumer);
@@ -1041,6 +1083,7 @@ public class SlackClient implements Closeable {
         while (true) {
             if (!response.ok()) {
                 handleApiError("conversations.list", response);
+                recordLostData("conversations.list", "conversations.list", response);
                 return;
             }
             response.getChannels().forEach(consumer);
@@ -1077,6 +1120,7 @@ public class SlackClient implements Closeable {
         while (true) {
             if (!response.ok()) {
                 handleApiError("conversations.history", response);
+                recordLostData(channelId, "conversations.history", response);
                 return;
             }
             response.getMessages().forEach(consumer);
@@ -1115,6 +1159,7 @@ public class SlackClient implements Closeable {
         while (true) {
             if (!response.ok()) {
                 handleApiError("conversations.replies", response);
+                recordLostData(channelId + "/" + threadTs, "conversations.replies", response);
                 return;
             }
             final List<Message> messages = response.getMessages();
