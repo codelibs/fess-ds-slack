@@ -54,7 +54,7 @@ accepted. See the Slack data store page in the Fess documentation for the full l
 | read_timeout | `20000` | Read timeout, in milliseconds, for each Slack API request. |
 | max_retry_count | `3` | Maximum number of retries for a request that receives a `429` (rate limited) or `5xx` response. |
 | retry_interval | `3000` | Wait, in milliseconds, before the first retry when the response carries no `Retry-After` header. Doubles with each further attempt, capped at `60000`. A `Retry-After` header is honoured instead, and is capped at `60000` too. |
-| executor_timeout | `60` | Seconds `storeData` waits for queued crawl work to finish before forcing shutdown. |
+| executor_timeout | `60` | Seconds `storeData` waits for queued crawl work to finish before forcing shutdown, which makes the crawl fail. Raise it if crawls fail because the crawling tasks did not finish in time. |
 | max_content_length | unset (defer to Fess's per-MIME-type limit) | Maximum size, in bytes, a downloaded file may have before text extraction is skipped for it. This is a size check on the bytes actually received, not a truncation limit: an over-size file is skipped whole. See also `max_filesize`, which applies the same kind of bound to the size Slack reports, before the download. |
 
 ### Error Handling

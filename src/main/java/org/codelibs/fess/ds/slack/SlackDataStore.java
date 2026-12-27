@@ -459,6 +459,7 @@ public class SlackDataStore extends AbstractDataStore {
         configMap.put(CRAWL_ALIVE, crawlAlive);
         final AtomicBoolean incomplete = new AtomicBoolean();
         configMap.put(CRAWL_INCOMPLETE, incomplete);
+        String timeoutMessage = null;
         // what the client could not read, taken from it once no worker can add to it any more
         final Map<String, SlackDataStoreException> lostData = new HashMap<>();
         // Counts private channels skipped by the fail-closed rule in computeChannelRoles, so
@@ -640,6 +641,9 @@ public class SlackDataStore extends AbstractDataStore {
                 // or for as long as Slack's Retry-After asks. A second bounded wait narrows that
                 // race rather than closing it, which is why the give-up is logged at warn.
                 executorService.shutdownNow();
+                // the documents of the cancelled tasks are missing, so the crawl must not succeed
+                timeoutMessage = "The crawling tasks did not finish within " + executorTimeout
+                        + " seconds, so the crawl is incomplete. Increase " + EXECUTOR_TIMEOUT + " if this happens regularly.";
                 if (!executorService.awaitTermination(executorTimeout, TimeUnit.SECONDS)) {
                     logger.warn("Executor did not terminate {} seconds after being interrupted either; queued crawl work was "
                             + "discarded, and a failure discovered from here on cannot be reported.", executorTimeout);
@@ -684,10 +688,18 @@ public class SlackDataStore extends AbstractDataStore {
         }
 
         // Fess keeps the documents of the previous crawls only when storeData does not return normally.
-        if (!lostData.isEmpty() || incomplete.get()) {
+        final boolean unreadData = !lostData.isEmpty() || incomplete.get();
+        if (unreadData || timeoutMessage != null) {
             final FailureUrlService failureUrlService = ComponentUtil.getComponent(FailureUrlService.class);
             lostData.forEach((key, e) -> failureUrlService.store(dataConfig, e.getClass().getCanonicalName(), key, e));
-            throw new DataStoreException("Some data could not be read from Slack. See the failure URLs of this data config.");
+            final List<String> messages = new ArrayList<>();
+            if (unreadData) {
+                messages.add("Some data could not be read from Slack. See the failure URLs of this data config.");
+            }
+            if (timeoutMessage != null) {
+                messages.add(timeoutMessage);
+            }
+            throw new DataStoreException(String.join(" ", messages));
         }
     }
 

@@ -22,6 +22,7 @@ import org.apache.logging.log4j.Level;
 import org.codelibs.fess.app.service.FailureUrlService;
 import org.codelibs.fess.ds.callback.IndexUpdateCallback;
 import org.codelibs.fess.entity.DataStoreParams;
+import org.codelibs.fess.exception.DataStoreException;
 import org.codelibs.fess.helper.CrawlerStatsHelper;
 import org.codelibs.fess.helper.SystemHelper;
 import org.codelibs.fess.opensearch.config.exentity.CrawlingConfig;
@@ -75,7 +76,23 @@ public class SlackDataStoreExecutorTerminationTest extends UnitDsTestCase {
     }
 
     @Test
-    public void test_awaitTerminationTimesOut_logsWarning() throws InterruptedException {
+    public void test_awaitTerminationTimesOut_logsWarningAndFailsTheCrawl() throws InterruptedException {
+        final String message = crawlWithTimeout("general");
+
+        assertTrue(message, message.contains("executor_timeout"));
+        assertFalse(message, message.contains("could not be read"));
+    }
+
+    @Test
+    public void test_awaitTerminationTimesOut_withLostData_reportsBoth() throws InterruptedException {
+        final String message = crawlWithTimeout("general,missing");
+
+        assertTrue(message, message.contains("executor_timeout"));
+        assertTrue(message, message.contains("could not be read"));
+    }
+
+    private String crawlWithTimeout(final String channels) throws InterruptedException {
+        String message = null;
         server.enqueue("/api/conversations.list", SlackApiMockServer
                 .json("{\"ok\":true,\"channels\":[{\"id\":\"C1\",\"name\":\"general\"}],\"response_metadata\":{\"next_cursor\":\"\"}}"));
         server.enqueue("/api/conversations.history",
@@ -85,7 +102,7 @@ public class SlackDataStoreExecutorTerminationTest extends UnitDsTestCase {
 
         final DataStoreParams paramMap = new DataStoreParams();
         paramMap.put("token", "xoxb-test");
-        paramMap.put("channels", "general");
+        paramMap.put("channels", channels);
         paramMap.put("executor_timeout", "0");
 
         final IndexUpdateCallback slowCallback = new IndexUpdateCallback() {
@@ -116,7 +133,10 @@ public class SlackDataStoreExecutorTerminationTest extends UnitDsTestCase {
 
         final TestLogAppender appender = TestLogAppender.attachTo(SlackDataStore.class);
         try {
-            dataStore.storeData(new DataConfig(), slowCallback, paramMap, new HashMap<>(), new HashMap<>());
+            message = org.junit.jupiter.api.Assertions
+                    .assertThrows(DataStoreException.class,
+                            () -> dataStore.storeData(new DataConfig(), slowCallback, paramMap, new HashMap<>(), new HashMap<>()))
+                    .getMessage();
             // Asserted on message content, not merely "some WARN happened": this container does
             // not register a UrlFilter component either, and storeData already warns about that
             // unconditionally, which would otherwise make this assertion a false positive both
@@ -133,5 +153,6 @@ public class SlackDataStoreExecutorTerminationTest extends UnitDsTestCase {
             Thread.sleep(500L);
             appender.detach();
         }
+        return message;
     }
 }
